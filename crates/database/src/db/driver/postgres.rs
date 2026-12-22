@@ -21,7 +21,7 @@ use tokio_postgres_rustls::MakeRustlsConnect;
 use uuid::Uuid;
 
 use crate::config::database::{PostgresOptions, SslMode};
-use crate::db::Value;
+use crate::db::{EncodedColumn, Value};
 use crate::numeric::{Decimal, DecimalInternals as _};
 
 use super::error::{DatabaseError, ServerError, classify_postgres};
@@ -494,9 +494,9 @@ impl PgConn {
 }
 
 /// Chooses the PostgreSQL parameter OID hint for `Parse`. Typed primitives (including their `None`
-/// values) and `Decimal` send concrete OIDs, while `Text`, `Ulid`, `Json`, and `Vector` send OID 0
-/// so PostgreSQL infers custom enums, domains, `citext`, `bpchar`, `inet`, `json`/`jsonb`, and
-/// `vector` directly from SQL context.
+/// values) and `Decimal` send concrete OIDs, while `Text`, `Ulid`, `Json`, `Vector`, and `Custom`
+/// send OID 0 so PostgreSQL infers custom enums, domains, `citext`, `bpchar`, `inet`, `json`/`jsonb`,
+/// `vector`, and custom column types directly from SQL context.
 fn param_oid_hint(value: &Value<'_>) -> Type {
     match value {
         Value::Boolean(_) => Type::BOOL,
@@ -512,7 +512,7 @@ fn param_oid_hint(value: &Value<'_>) -> Type {
         Value::Timestamp(_) => Type::TIMESTAMPTZ,
         Value::Decimal(_) => Type::NUMERIC,
         Value::Uuid(_) => Type::UUID,
-        Value::Text(_) | Value::Ulid(_) | Value::Json(_) | Value::Vector(_) => oid_unspecified(),
+        Value::Text(_) | Value::Ulid(_) | Value::Json(_) | Value::Vector(_) | Value::Custom(_) => oid_unspecified(),
     }
 }
 
@@ -688,6 +688,11 @@ impl ToSql for PgParam<'_> {
                     Format::Text
                 }
             }
+            Value::Custom(value) => match value.encoded() {
+                Some(EncodedColumn::Binary(_)) => Format::Binary,
+                // PostgreSQL refuses even a binary NULL of a type that has no `receive` function...
+                Some(EncodedColumn::Text(_)) | None => Format::Text,
+            },
             _ => Format::Binary,
         }
     }
@@ -800,6 +805,14 @@ impl ToSql for PgParam<'_> {
                 }
                 Ok(IsNull::No)
             }
+            Value::Custom(value) => {
+                out.extend_from_slice(match value.encoded() {
+                    Some(EncodedColumn::Text(text)) => text.as_bytes(),
+                    Some(EncodedColumn::Binary(bytes)) => bytes,
+                    None => return Err("a custom column type wasn't encoded".into()),
+                });
+                Ok(IsNull::No)
+            }
             _ => unreachable!("null values handled above"),
         }
     }
@@ -893,6 +906,11 @@ impl PgRow {
 
     pub(crate) fn is_null(&self, index: usize) -> Result<bool, DatabaseError> {
         Ok(self.raw(index)?.is_none())
+    }
+
+    /// The column's type name and its undecoded bytes.
+    pub(crate) fn raw_column(&self, index: usize) -> crate::Result<(&str, &[u8])> {
+        Ok((self.column_type(index).name(), self.bytes(index)?))
     }
 
     fn bytes(&self, index: usize) -> crate::Result<&[u8]> {

@@ -16,7 +16,7 @@ use tokio::sync::oneshot;
 use uuid::Uuid;
 
 use crate::config::database::{SqliteJournalMode, SqliteOptions, SqliteSynchronous};
-use crate::db::Value;
+use crate::db::{EncodedColumn, Value};
 use crate::numeric::Decimal;
 
 use super::error::{DatabaseError, ErrorKind, ServerError, classify_sqlite};
@@ -810,6 +810,11 @@ fn encode_params(params: &[Value<'static>], time_precision: u8) -> Result<Vec<Sq
             Value::Vector(Some(_)) => {
                 return Err(DatabaseError::Encode("SQLite doesn't support vector bindings".into()));
             }
+            Value::Custom(value) => match value.encoded() {
+                Some(EncodedColumn::Text(text)) => SqliteParam::Text(text.clone()),
+                Some(EncodedColumn::Binary(bytes)) => SqliteParam::Blob(bytes.clone()),
+                None => return Err(DatabaseError::Encode("a custom column type wasn't encoded".into())),
+            },
             _ => unreachable!("null values handled above"),
         };
         out.push(param);
@@ -914,6 +919,15 @@ impl SqliteRow {
         match self.cell(index)? {
             SqliteCell::Text(text) => Ok(text.clone()),
             other => Err(sqlite_type_mismatch("String", other)),
+        }
+    }
+
+    /// How SQLite stored the value, and its bytes, for text and blobs.
+    pub(crate) fn raw_column(&self, index: usize) -> crate::Result<(&str, &[u8])> {
+        match self.cell(index)? {
+            SqliteCell::Text(text) => Ok(("text", text.as_bytes())),
+            SqliteCell::Blob(bytes) => Ok(("blob", bytes)),
+            other => Err(sqlite_type_mismatch("RawColumn", other)),
         }
     }
 

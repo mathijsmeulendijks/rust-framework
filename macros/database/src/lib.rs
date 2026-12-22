@@ -2,11 +2,12 @@
 //!
 //! Use these macros through the `laravel` crate, which re-exports and documents them:
 //!
-//! - `laravel::db::{query!, raw!, migrations!, schema!, seeder, FromRow, Json, Enum, Newtype, Embed}`
+//! - `laravel::db::{query!, raw!, migrations!, schema!, seeder, column_type, FromRow, Json, Enum, Newtype, Embed}`
 //! - `laravel::cache::tables!`, `laravel::feature::table!`, `laravel::queue::tables!`,
 //!   `laravel::session::table!`, and `laravel::workflow::tables!`
 
 mod binding;
+mod column_type;
 mod embeddable;
 mod from_row;
 mod migrations;
@@ -87,6 +88,16 @@ pub fn workflow_tables(input: TokenStream) -> TokenStream {
 #[proc_macro]
 pub fn schema(input: TokenStream) -> TokenStream {
     expand(input, schema::expand)
+}
+
+#[proc_macro_attribute]
+pub fn column_type(args: TokenStream, input: TokenStream) -> TokenStream {
+    attribute(
+        args,
+        input,
+        "`#[db::column_type]` goes on an implementation of `ColumnType`, such as `impl db::ColumnType for Inet`",
+        column_type::expand,
+    )
 }
 
 #[proc_macro_attribute]

@@ -755,6 +755,8 @@ impl Ddl {
                 | Type::Binary { length: None, .. }
                 | Type::Geometry
                 | Type::Geography
+                | Type::Custom(_)
+                | Type::Raw(_)
         );
         let expression_only = self.driver == Driver::MySql && text_like;
         // MariaDB keeps a literal default as the column's value, except on text-like columns...
@@ -828,6 +830,8 @@ impl Ddl {
                 Type::Geometry => "geometry".into(),
                 Type::Geography => "geography(geometry, 4326)".into(),
                 Type::Vector(dimensions) => format!("vector({dimensions})"),
+                Type::Custom(sql_type) => sql_type(self.driver)?.into_owned(),
+                Type::Raw(sql_type) => sql_type.as_str().to_owned(),
             },
             Driver::MySql | Driver::MariaDb => match &column.kind {
                 Type::Char(length) => format!("char({length})"),
@@ -890,6 +894,8 @@ impl Ddl {
                 Type::Geography => "geometry srid 4326".into(),
                 Type::Vector(dimensions) if self.driver == Driver::MariaDb => format!("vector({dimensions})"),
                 Type::Vector(_) => return Err(vector_error()),
+                Type::Custom(sql_type) => sql_type(self.driver)?.into_owned(),
+                Type::Raw(sql_type) => sql_type.as_str().to_owned(),
             },
             Driver::Sqlite => match &column.kind {
                 Type::Char(_) | Type::String(_) | Type::Uuid | Type::Ulid | Type::IpAddress | Type::MacAddress => {
@@ -913,6 +919,8 @@ impl Ddl {
                 Type::Binary { .. } => "blob".into(),
                 Type::Geometry | Type::Geography => "geometry".into(),
                 Type::Vector(_) => return Err(vector_error()),
+                Type::Custom(sql_type) => sql_type(self.driver)?.into_owned(),
+                Type::Raw(sql_type) => sql_type.as_str().to_owned(),
             },
         };
 
@@ -988,7 +996,7 @@ struct Literals {
 }
 
 impl Parameters for Literals {
-    fn write(&mut self, driver: Driver, sql: &mut String, value: Value<'static>) {
+    fn write(&mut self, driver: Driver, sql: &mut String, value: Value<'static>) -> Result<()> {
         let written = literal(value).and_then(|literal| match (driver, literal) {
             (Driver::MariaDb, Literal::Text(text)) if self.expression => expression_text(&text),
             (_, Literal::Integer(value)) if !self.expression => Ok(value.to_string()),
@@ -1001,6 +1009,8 @@ impl Parameters for Literals {
                 self.error.get_or_insert(error);
             }
         }
+
+        Ok(())
     }
 }
 

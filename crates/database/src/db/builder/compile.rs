@@ -161,21 +161,18 @@ pub(crate) fn render(driver: Driver, fragment: Fragment<'_>, parameters: &mut dy
 
 /// Where the compiler writes each value: a query binds it as a parameter, and DDL writes it as a literal.
 pub(crate) trait Parameters {
-    fn write(&mut self, driver: Driver, sql: &mut String, value: Value<'static>);
+    fn write(&mut self, driver: Driver, sql: &mut String, value: Value<'static>) -> Result<()>;
 }
 
 impl Parameters for Vec<Value<'static>> {
-    fn write(&mut self, driver: Driver, sql: &mut String, value: Value<'static>) {
-        match driver {
-            Driver::Postgres => {
-                self.push(widened(value));
-                let _ = write!(sql, "${}", self.len());
-            }
-            Driver::MySql | Driver::MariaDb | Driver::Sqlite => {
-                self.push(value);
-                sql.push('?');
-            }
-        }
+    fn write(&mut self, driver: Driver, sql: &mut String, value: Value<'static>) -> Result<()> {
+        value.push_parameter(sql, driver, self.len() + 1)?;
+        self.push(match driver {
+            Driver::Postgres => widened(value),
+            Driver::MySql | Driver::MariaDb | Driver::Sqlite => value,
+        });
+
+        Ok(())
     }
 }
 
@@ -650,7 +647,7 @@ impl Compiler<'_> {
         self.expr(expr)?;
         let _ = write!(self.sql, "{not} glob ");
         let glob = pattern.as_deref().map(|pattern| glob_pattern(pattern, escape));
-        self.bind(Value::Text(glob.map(Into::into)));
+        self.bind(Value::Text(glob.map(Into::into)))?;
 
         Ok(())
     }
@@ -678,9 +675,9 @@ impl Compiler<'_> {
 
     fn operand(&mut self, expr: &Expr, operand: Operand) -> Result<()> {
         match (&expr.0, operand) {
-            (ExprKind::Value(value), Operand::Jsonb) => self.bind(Value::Json(Some(value.to_encoded_json()?))),
+            (ExprKind::Value(value), Operand::Jsonb) => self.bind(Value::Json(Some(value.to_encoded_json()?)))?,
             (ExprKind::Value(Value::Boolean(Some(value))), Operand::BooleanText) => {
-                self.bind(Value::Text(Some(if *value { "true" } else { "false" }.into())));
+                self.bind(Value::Text(Some(if *value { "true" } else { "false" }.into())))?;
             }
             _ => self.expr(expr)?,
         }
@@ -694,7 +691,7 @@ impl Compiler<'_> {
             ExprKind::Json(path) => self.json_read(path, false)?,
             ExprKind::Value(Value::Vector(Some(embedding))) => self.vector(embedding)?,
             ExprKind::Value(Value::Vector(None)) => self.sql.push_str("NULL"),
-            ExprKind::Value(value) => self.bind(value.clone()),
+            ExprKind::Value(value) => self.bind(value.clone())?,
             // MySQL names the incoming row with the alias the insert gives it, and MariaDB has no row alias...
             ExprKind::Excluded(column) => match self.driver {
                 Driver::Postgres | Driver::MySql | Driver::Sqlite => {
@@ -989,7 +986,7 @@ impl Compiler<'_> {
                 self.sql.push_str("coalesce(");
                 self.jsonb_at(expr, None)?;
                 self.sql.push_str(" @> ");
-                self.bind(Value::Json(Some(json)));
+                self.bind(Value::Json(Some(json)))?;
                 self.sql.push_str(", false)");
             }
             Driver::MySql | Driver::MariaDb => {
@@ -1003,7 +1000,7 @@ impl Compiler<'_> {
                     self.sql.push(')');
                 }
                 self.sql.push_str(", ");
-                self.bind(Value::Text(Some(json.into())));
+                self.bind(Value::Text(Some(json.into())))?;
                 self.sql.push_str("), 0)");
             }
             // SQLite has no containment operator, so an array needs each of its elements...
@@ -1039,7 +1036,7 @@ impl Compiler<'_> {
                     self.sql.push('.');
                     self.identifier("value");
                     self.sql.push_str(" is ");
-                    self.bind(element);
+                    self.bind(element)?;
                     self.sql.push(')');
                 }
                 if parenthesized {
@@ -1120,7 +1117,7 @@ impl Compiler<'_> {
                 }
                 let operator = if relevance { ", " } else { ") @@ " };
                 let _ = write!(self.sql, "{operator}{query}('{language}', ");
-                self.bind(Value::Text(Some(search.terms.clone().into())));
+                self.bind(Value::Text(Some(search.terms.clone().into())))?;
                 self.sql.push(')');
                 if relevance {
                     self.sql.push(')');
@@ -1137,7 +1134,7 @@ impl Compiler<'_> {
                 self.sql.push_str("match ");
                 self.parenthesized(|compiler| compiler.list(&search.columns))?;
                 self.sql.push_str(" against (");
-                self.bind(Value::Text(Some(search.terms.clone().into())));
+                self.bind(Value::Text(Some(search.terms.clone().into())))?;
                 self.sql.push_str(mode);
                 self.sql.push(')');
             }
@@ -1156,12 +1153,12 @@ impl Compiler<'_> {
         let text = vector_text(embedding);
         match self.driver {
             Driver::Postgres => {
-                self.bind(Value::Text(Some(text.into())));
+                self.bind(Value::Text(Some(text.into())))?;
                 self.sql.push_str("::vector");
             }
             Driver::MariaDb => {
                 self.sql.push_str("vec_fromtext(");
-                self.bind(Value::Text(Some(text.into())));
+                self.bind(Value::Text(Some(text.into())))?;
                 self.sql.push(')');
             }
             Driver::MySql | Driver::Sqlite => return Err(vectors_unsupported()),
@@ -1175,12 +1172,12 @@ impl Compiler<'_> {
         let for_query = self.embed_as_query;
         match self.driver {
             Driver::Postgres => {
-                self.bind(Value::Text(Some(std::borrow::Cow::Borrowed(""))));
+                self.bind(Value::Text(Some(std::borrow::Cow::Borrowed(""))))?;
                 self.sql.push_str("::vector");
             }
             Driver::MariaDb => {
                 self.sql.push_str("vec_fromtext(");
-                self.bind(Value::Text(Some(std::borrow::Cow::Borrowed(""))));
+                self.bind(Value::Text(Some(std::borrow::Cow::Borrowed(""))))?;
                 self.sql.push(')');
             }
             Driver::MySql | Driver::Sqlite => return Err(vectors_unsupported()),
@@ -1308,7 +1305,7 @@ impl Compiler<'_> {
                     }
                     self.sql.push_str("}', ");
                     match &value.0 {
-                        ExprKind::Value(value) => self.bind(Value::Json(Some(value.to_encoded_json()?))),
+                        ExprKind::Value(value) => self.bind(Value::Json(Some(value.to_encoded_json()?)))?,
                         _ => {
                             self.sql.push_str("to_jsonb(");
                             self.expr(value)?;
@@ -1334,7 +1331,7 @@ impl Compiler<'_> {
                     match (self.driver, &value.0) {
                         (Driver::Sqlite, ExprKind::Value(value)) => {
                             self.sql.push_str("json(");
-                            self.bind(Value::Text(Some(value.to_json_string()?.into())));
+                            self.bind(Value::Text(Some(value.to_json_string()?.into())))?;
                             self.sql.push(')');
                         }
                         // MySQL and MariaDB read a fraction in JSON text as a double, so a decimal
@@ -1347,7 +1344,7 @@ impl Compiler<'_> {
                         // value's JSON text, as PostgreSQL and SQLite do.
                         (_, ExprKind::Value(value)) => {
                             self.sql.push_str("json_extract(");
-                            self.bind(Value::Text(Some(value.to_json_string()?.into())));
+                            self.bind(Value::Text(Some(value.to_json_string()?.into())))?;
                             self.sql.push_str(", '$')");
                         }
                         _ => self.expr(value)?,
@@ -1611,11 +1608,22 @@ impl Compiler<'_> {
         for part in &raw.parts {
             match part {
                 RawPart::Sql(sql) => self.sql.push_str(sql.as_str()),
-                RawPart::Value(value) => self.bind(value.clone()),
+                RawPart::Value(value) => self.bind(value.clone())?,
+                RawPart::Expr(expr) => self.raw_operand(expr)?,
             }
         }
 
         Ok(())
+    }
+
+    /// Write an expression inside raw SQL, in parentheses when an operator beside it could split it.
+    fn raw_operand(&mut self, expr: &Expr) -> Result<()> {
+        match &expr.0 {
+            ExprKind::Binary(..) | ExprKind::Json(_) | ExprKind::Raw(_) => {
+                self.parenthesized(|compiler| compiler.expr(expr))
+            }
+            _ => self.expr(expr),
+        }
     }
 
     fn list<'e>(&mut self, items: impl IntoIterator<Item = &'e Expr>) -> Result<()> {
@@ -1635,9 +1643,11 @@ impl Compiler<'_> {
         Ok(())
     }
 
-    fn bind(&mut self, value: Value<'static>) {
-        self.parameters.write(self.driver, &mut self.sql, value);
+    fn bind(&mut self, value: Value<'static>) -> Result<()> {
+        self.parameters.write(self.driver, &mut self.sql, value)?;
         self.binding_count += 1;
+
+        Ok(())
     }
 
     fn identifier(&mut self, name: &str) {

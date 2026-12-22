@@ -156,6 +156,8 @@ The schema builder provides methods for adding every common column type to your 
 | `ip_address`, `mac_address` | A network address, stored as text |
 | `geometry`, `geography` | A spatial value. PostgreSQL needs the PostGIS extension |
 | `vector(name, dimensions)` | A fixed-length embedding for [vector columns](#vector-columns) |
+| `custom::<T>(name)` | A [custom column type](database.md#custom-column-types) that you or a package define |
+| `raw_column(name, type)` | Any other type, written as SQL, such as `table.raw_column("period", "tstzrange")` |
 | `morphs`, `uuid_morphs`, `ulid_morphs`, and their `nullable_` forms | `{name}_type` and `{name}_id` columns with an index on both |
 | `remember_token()` | A nullable `remember_token` of 100 characters |
 
@@ -178,6 +180,7 @@ Each column decodes into the same Rust type across every supported database, whe
 | `ulid`, `foreign_ulid` | `laravel::str::Ulid` |
 | `ip_address` | `std::net::IpAddr` |
 | `vector` | `laravel::db::Vector` |
+| `custom::<T>` | `T` |
 
 When a column is marked `.nullable()`, wrap its corresponding Rust field type in `Option<T>`.
 

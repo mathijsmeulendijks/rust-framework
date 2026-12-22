@@ -1,10 +1,12 @@
 //! The definition of a new table, or the changes to an existing one, which the closure that
 //! [`Schema::create`] and [`Schema::alter`] take builds on a [`Blueprint`].
 
+use std::borrow::Cow;
+
 use crate::db::identifier::TableName;
 #[cfg(doc)]
 use crate::db::schema::Schema;
-use crate::db::{Condition, Expr, IntoExpr};
+use crate::db::{ColumnType, Condition, Driver, Expr, IntoExpr, SqlSafeStr, SqlStr};
 use crate::str::Str as _;
 
 /// The columns, indexes, and constraints of a table that [`Schema::create`] creates, or the changes
@@ -437,6 +439,25 @@ impl Blueprint {
     /// Calling [`ColumnDefinition::index`] on the column adds a vector index.
     pub fn vector(&mut self, name: impl Into<String>, dimensions: u32) -> &mut ColumnDefinition {
         self.column(name, Type::Vector(dimensions))
+    }
+
+    /// Add a column of a [`ColumnType`] that the application or a package defines.
+    pub fn custom<T: ColumnType>(&mut self, name: impl Into<String>) -> &mut ColumnDefinition {
+        self.column(name, Type::Custom(T::sql_type))
+    }
+
+    /// Add a column whose type is written as raw SQL, for a type that has no method of its own.
+    ///
+    /// ```no_run
+    /// # async fn example(tx: &mut laravel::db::Transaction<'_>) -> laravel::Result<()> {
+    /// tx.schema().create("places", |table| {
+    ///     table.id();
+    ///     table.raw_column("position", "geometry(Point, 4326)").nullable();
+    /// }).await?;
+    /// # Ok(()) }
+    /// ```
+    pub fn raw_column(&mut self, name: impl Into<String>, sql_type: impl SqlSafeStr) -> &mut ColumnDefinition {
+        self.column(name, Type::Raw(sql_type.into_sql_str()))
     }
 
     /// Add `{name}_type` and `{name}_id` columns, and an index on both, for a reference to a row of
@@ -1141,6 +1162,8 @@ pub(crate) enum Type {
     Geometry,
     Geography,
     Vector(u32),
+    Custom(fn(Driver) -> crate::Result<Cow<'static, str>>),
+    Raw(SqlStr),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -1204,6 +1227,8 @@ impl Type {
             Self::Geometry => "geometry",
             Self::Geography => "geography",
             Self::Vector(_) => "vector",
+            Self::Custom(_) => "custom",
+            Self::Raw(_) => "raw",
         }
     }
 }

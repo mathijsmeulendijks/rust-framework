@@ -3,6 +3,7 @@
 mod builder;
 #[doc(hidden)]
 pub use laravel_core::db::callbacks;
+mod column_type;
 mod connection;
 pub(crate) use laravel_core::db::defaults;
 mod diagnostics;
@@ -60,6 +61,7 @@ pub(crate) use self::builder::{Creates, Entries, InlineColumn, Loader, Timestamp
 pub use self::callbacks::{
     AfterCommitError, TransactionObserver, TransactionOutcome, after_commit, observe_transaction,
 };
+pub use self::column_type::{ColumnType, CustomValue, EncodedColumn, RawColumn};
 pub use self::connection::Connection;
 pub use self::diagnostics::{
     Binding, QueryError, QueryInfo, is_check_violation, is_foreign_key_violation, is_lost_connection,
@@ -84,7 +86,7 @@ pub(crate) use self::temporal::truncate_timestamp;
 pub use self::transaction::Transaction;
 pub use self::value::{EncodedJson, Nullable, Value};
 pub use crate::__db_values as values;
-pub use laravel_rust_database_macros::{Embed, FromRow, Json, migrations, query, raw, seeder};
+pub use laravel_rust_database_macros::{Embed, FromRow, Json, column_type, migrations, query, raw, seeder};
 #[doc(hidden)]
 pub use serde::Serialize as __Serialize;
 #[doc(hidden)]

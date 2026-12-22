@@ -5,7 +5,9 @@ use futures_util::TryStreamExt;
 use laravel::Application;
 use laravel::config::Env;
 use laravel::config::database::{ConnectionConfig, Database};
-use laravel::db::{self, AssertSqlSafe, Builder, Connection, DatabaseManager, Direction, Driver, Value, col, values};
+use laravel::db::{
+    self, AssertSqlSafe, Builder, Connection, DatabaseManager, Direction, Driver, IntoExpr, Value, col, values,
+};
 use laravel::numeric::Decimal;
 use serde_json::json;
 
@@ -467,6 +469,55 @@ fn raw_fragments_number_postgres_placeholders_in_order() {
     assert_error(
         &postgres().table("orders").filter(db::raw!("status in ({...none})")),
         "a `{...values}` list in `db::raw!` is empty",
+    );
+}
+
+#[cfg(feature = "database-postgres")]
+#[test]
+fn raw_fragments_take_columns_expressions_and_queries() {
+    let (plan, minimum) = (col("plans.price"), 5_i64);
+    let net = col("orders.total") - col("orders.tax");
+    let inner = db::raw!("a || b");
+    let latest = db::table("logins").filter(col("user_id").eq(3_i64)).select(["id"]);
+    let paid = col("paid").eq(true);
+    let query = postgres()
+        .table("orders")
+        .filter(db::raw!("greatest({plan}, {minimum}) < {net} * 2"))
+        .filter(db::raw!("lower({inner}) = 'x' and id = any(array({latest}))"))
+        .select([db::raw!("bool_or({paid})").alias("paid")]);
+
+    assert_sql(
+        &query,
+        r#"select bool_or(("paid" = $1)) as "paid" from "orders" where (greatest("plans"."price", $2) < ("orders"."total" - "orders"."tax") * 2) and (lower((a || b)) = 'x' and id = any(array((select "id" from "logins" where "user_id" = $3))))"#,
+        &[value(true), value(5_i64), value(3_i64)],
+    );
+
+    let views = col("meta->views");
+    assert_sql(
+        &postgres().table("posts").filter(db::raw!("{views}::int > 5")),
+        r#"select * from "posts" where ("meta"->>'views')::int > 5"#,
+        &[],
+    );
+}
+
+#[test]
+fn raw_fragments_capture_from_a_literal_that_a_macro_passes_on() {
+    macro_rules! function {
+        ($name:ident($argument:ident) = $sql:literal) => {
+            fn $name($argument: impl IntoExpr) -> db::Raw {
+                let $argument = $argument.into_expr();
+                db::raw!($sql)
+            }
+        };
+    }
+    function!(absolute(number) = "abs({number})");
+
+    assert_sql(
+        &sqlite()
+            .table("orders")
+            .filter(absolute(col("total")).into_expr().gt(5_i64)),
+        "select * from `orders` where abs(`total`) > ?",
+        &[value(5_i64)],
     );
 }
 

@@ -45,20 +45,54 @@ pub use laravel_database::db::{
 };
 #[doc(inline)]
 pub use laravel_database::db::{
-    AfterCommitError, AssertSqlSafe, Binding, Builder, ColumnIndex, Condition, Connection, DatabaseError,
-    DatabaseManager, Decode, Direction, Driver, Embed, EncodedJson, ErrorKind, Expr, FromRow, InOrderOfColumn,
-    IntoColumn, IntoCondition, IntoExpr, IntoList, IntoRows, IntoSelections, IntoUpdates, IntoVector, Json,
-    JsonElement, Literal, Migrations, MultipleRecordsFound, Nullable, Order, OrderColumn, Query, QueryError, QueryInfo,
-    QueryResult, Raw, RecordNotFound, ResultSet, Row, SchemaDumps, Search, Selection, ServerError, Source, Sql,
-    SqlSafeStr, SqlStr, Transaction, TransactionObserver, TransactionOutcome, Value, Values, Vector, after_commit, all,
-    any, any_present, begin, col, connection, default_connection, excluded, exists, expr, in_transaction,
-    is_check_violation, is_foreign_key_violation, is_lost_connection, is_unique_violation, listen, manager, migrate,
-    observe_transaction, query, random, raw, schema, search, seeder, sub, table, transaction,
+    AfterCommitError, AssertSqlSafe, Binding, Builder, ColumnIndex, ColumnType, Condition, Connection, CustomValue,
+    DatabaseError, DatabaseManager, Decode, Direction, Driver, Embed, EncodedColumn, EncodedJson, ErrorKind, Expr,
+    FromRow, InOrderOfColumn, IntoColumn, IntoCondition, IntoExpr, IntoList, IntoRows, IntoSelections, IntoUpdates,
+    IntoVector, Json, JsonElement, Literal, Migrations, MultipleRecordsFound, Nullable, Order, OrderColumn, Query,
+    QueryError, QueryInfo, QueryResult, Raw, RawColumn, RecordNotFound, ResultSet, Row, SchemaDumps, Search, Selection,
+    ServerError, Source, Sql, SqlSafeStr, SqlStr, Transaction, TransactionObserver, TransactionOutcome, Value, Values,
+    Vector, after_commit, all, any, any_present, begin, col, connection, default_connection, excluded, exists, expr,
+    in_transaction, is_check_violation, is_foreign_key_violation, is_lost_connection, is_unique_violation, listen,
+    manager, migrate, observe_transaction, query, random, raw, schema, search, seeder, sub, table, transaction,
     transaction_with_attempts, union, union_all, using_connection, vector,
 };
 /// A struct whose fields are columns of a model's table, re-exported here beside its derive.
 #[doc(inline)]
 pub use laravel_database::model::Embed;
+
+/// Make a type that implements [`ColumnType`] work wherever a built-in column type does.
+///
+/// The attribute goes on the implementation. It lets the type, and an `Option` of it, bind as a
+/// [`Value`] and decode from a [`Row`]:
+///
+/// ```
+/// use laravel::db::{self, ColumnType, Driver, EncodedColumn, RawColumn};
+///
+/// /// A path in a tree of labels, such as `Top.Science.Astronomy`.
+/// #[derive(Clone, Debug, PartialEq)]
+/// pub struct LabelPath(pub String);
+///
+/// #[db::column_type]
+/// impl ColumnType for LabelPath {
+///     fn sql_type(driver: Driver) -> laravel::Result<std::borrow::Cow<'static, str>> {
+///         match driver {
+///             Driver::Postgres => Ok("ltree".into()),
+///             _ => Err(laravel::Error::msg(format!("`ltree` columns don't run on {driver}"))),
+///         }
+///     }
+///
+///     fn encode(&self, _: Driver) -> laravel::Result<EncodedColumn> {
+///         Ok(EncodedColumn::Text(self.0.clone()))
+///     }
+///
+///     fn decode(column: RawColumn<'_>) -> laravel::Result<Self> {
+///         // PostgreSQL sends an `ltree` as a version byte and its text.
+///         let text = column.bytes().get(1..).unwrap_or_default();
+///         Ok(Self(std::str::from_utf8(text)?.to_owned()))
+///     }
+/// }
+/// ```
+pub use laravel_rust_database_macros::column_type;
 
 /// Compile a directory of migrations into the binary, defining a function that returns
 /// [`Migrations`].

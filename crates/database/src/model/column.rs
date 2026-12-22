@@ -568,6 +568,12 @@ impl<M, T: __Vector> Column<M, T> {
     }
 }
 
+impl<M, T> IntoExpr for &Column<M, T> {
+    fn into_expr(self) -> Expr {
+        (*self).into_expr()
+    }
+}
+
 impl<M, T> IntoExpr for Column<M, T> {
     fn into_expr(self) -> Expr {
         self.expr()

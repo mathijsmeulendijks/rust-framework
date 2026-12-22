@@ -2,6 +2,15 @@
 
 ## [Unreleased](https://github.com/laravel/rust-framework/compare/v0.5.0...0.x)
 
+### Custom column types
+
+You can now [define a type](docs/database.md#custom-column-types) for a database column that Laravel doesn't know, such as PostgreSQL's `inet` or PostGIS's `geometry`, by implementing `db::ColumnType`. It works in models, queries, and migrations, and [packages can provide types too](docs/packages.md#column-types). [#1379](https://github.com/laravel/rust-framework/issues/1379)
+
+### Added
+
+* `db::raw!` also takes columns, expressions, and queries, as in `db::raw!("greatest({price}, {minimum})")`, which it writes into the SQL.
+* `table.raw_column("position", "geometry(Point, 4326)")` adds a column whose type is raw SQL.
+
 ## [v0.5.0](https://github.com/laravel/rust-framework/compare/v0.4.0...v0.5.0) - 2026-12-22
 
 ### AI SDK

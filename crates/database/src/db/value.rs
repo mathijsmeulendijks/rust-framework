@@ -11,6 +11,8 @@ use uuid::Uuid;
 
 use crate::numeric::Decimal;
 
+use super::{CustomValue, Driver};
+
 /// A value to bind to a query, which keeps its SQL type even when it's NULL.
 ///
 /// Every type `Query::bind` and `db::query!` accept converts into a `Value`, including references
@@ -60,6 +62,8 @@ pub enum Value<'a> {
     Ulid(Option<Ulid>),
     /// A vector embedding or SQL NULL, on PostgreSQL with pgvector and on MariaDB 11.7 or later.
     Vector(Option<Cow<'a, [f32]>>),
+    /// A value of a [`ColumnType`](crate::db::ColumnType) that an application or a package defines.
+    Custom(CustomValue<'a>),
 }
 
 impl Value<'_> {
@@ -105,7 +109,21 @@ impl Value<'_> {
             Self::Uuid(value) => Value::Uuid(value),
             Self::Ulid(value) => Value::Ulid(value),
             Self::Vector(value) => Value::Vector(value.map(|value| Cow::Owned(value.into_owned()))),
+            Self::Custom(value) => Value::Custom(value.into_owned()),
         }
+    }
+
+    /// Write the SQL that binds this value as the query's parameter `number`, counted from 1.
+    pub(crate) fn push_parameter(&self, sql: &mut String, driver: Driver, number: usize) -> crate::Result<()> {
+        let parameter: Cow<'static, str> = match driver {
+            Driver::Postgres => format!("${number}").into(),
+            Driver::MySql | Driver::MariaDb | Driver::Sqlite => "?".into(),
+        };
+        match self {
+            Self::Custom(value) => sql.push_str(&value.bind_sql(driver, &parameter)?),
+            _ => sql.push_str(&parameter),
+        }
+        Ok(())
     }
 
     pub(crate) const fn is_null(&self) -> bool {
@@ -128,6 +146,7 @@ impl Value<'_> {
             Self::Uuid(value) => value.is_none(),
             Self::Ulid(value) => value.is_none(),
             Self::Vector(value) => value.is_none(),
+            Self::Custom(value) => value.is_null(),
         }
     }
 
@@ -174,6 +193,12 @@ impl Value<'_> {
             Self::Uuid(value) => serde_json::to_value(value),
             Self::Ulid(value) => serde_json::to_value(value),
             Self::Vector(value) => serde_json::to_value(value),
+            Self::Custom(value) if value.is_null() => Ok(serde_json::Value::Null),
+            Self::Custom(_) => {
+                return Err(crate::error::fail(
+                    "a custom column type has no literal or JSON form, so write the value as SQL with `db::raw!`",
+                ));
+            }
         };
 
         Ok(JsonPayload::Value(value?))
