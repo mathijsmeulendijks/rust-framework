@@ -595,8 +595,8 @@ impl Requalify<'_> {
             | ExprKind::Null
             | ExprKind::Vector(_)
             | ExprKind::TextVector(_)
-            | ExprKind::Random
-            | ExprKind::Raw(_) => {}
+            | ExprKind::Random => {}
+            ExprKind::Raw(raw) => self.raw(raw),
         }
     }
 
@@ -638,6 +638,10 @@ impl Requalify<'_> {
             ConditionKind::Search(search) => self.search(search),
             ConditionKind::Typed(condition, _) => self.condition(condition),
         }
+    }
+
+    fn raw(&self, raw: &mut Raw) {
+        raw.exprs_mut().for_each(|expr| self.expr(expr));
     }
 
     fn search(&self, search: &mut Search) {
@@ -803,8 +807,8 @@ impl Expr {
             | ExprKind::Vector(_)
             | ExprKind::TextVector(_)
             | ExprKind::Random
-            | ExprKind::RowNumber(..)
-            | ExprKind::Raw(_) => false,
+            | ExprKind::RowNumber(..) => false,
+            ExprKind::Raw(raw) => raw.exprs().any(Self::has_subquery),
         }
     }
 
@@ -1642,6 +1646,7 @@ pub struct Raw {
 pub(crate) enum RawPart {
     Sql(SqlStr),
     Value(Value<'static>),
+    Expr(Expr),
 }
 
 impl Raw {
@@ -1665,6 +1670,20 @@ impl Raw {
     /// ```
     pub fn desc(self) -> Order {
         Expr::from(self).desc()
+    }
+
+    fn exprs(&self) -> impl Iterator<Item = &Expr> {
+        self.parts.iter().filter_map(|part| match part {
+            RawPart::Expr(expr) => Some(expr),
+            RawPart::Sql(_) | RawPart::Value(_) => None,
+        })
+    }
+
+    pub(super) fn exprs_mut(&mut self) -> impl Iterator<Item = &mut Expr> {
+        self.parts.iter_mut().filter_map(|part| match part {
+            RawPart::Expr(expr) => Some(expr),
+            RawPart::Sql(_) | RawPart::Value(_) => None,
+        })
     }
 
     #[doc(hidden)]
@@ -1691,8 +1710,11 @@ impl Raw {
     }
 
     #[doc(hidden)]
-    pub fn __value<'a>(&mut self, value: impl Into<Value<'a>>) {
-        self.parts.push(RawPart::Value(value.into().into_owned()));
+    pub fn __value(&mut self, value: impl IntoExpr) {
+        self.parts.push(match value.into_expr() {
+            Expr(ExprKind::Value(value)) => RawPart::Value(value),
+            expr => RawPart::Expr(expr),
+        });
     }
 
     #[doc(hidden)]
@@ -1722,6 +1744,31 @@ impl<'a, T: Into<Value<'a>>> IntoExpr for T {
 impl IntoExpr for Expr {
     fn into_expr(self) -> Expr {
         self
+    }
+}
+
+/// `db::raw!` takes what it captures by reference.
+impl IntoExpr for &Expr {
+    fn into_expr(self) -> Expr {
+        self.clone()
+    }
+}
+
+impl IntoExpr for &Raw {
+    fn into_expr(self) -> Expr {
+        self.clone().into()
+    }
+}
+
+impl IntoExpr for &Condition {
+    fn into_expr(self) -> Expr {
+        self.clone().into_expr()
+    }
+}
+
+impl<M> IntoExpr for &Builder<M> {
+    fn into_expr(self) -> Expr {
+        Expr(ExprKind::Subquery(Arc::new(self.select.clone())))
     }
 }
 

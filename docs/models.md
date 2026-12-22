@@ -8,6 +8,7 @@
     - [Timestamps](#timestamps)
     - [Enum columns](#enum-columns)
     - [JSON columns](#json-columns)
+    - [Custom column types](#custom-column-types)
     - [Values over several columns](#values-over-several-columns)
 - [Retrieving models](#retrieving-models)
     - [Filtering with typed columns](#filtering-with-typed-columns)
@@ -326,6 +327,11 @@ let email_subscribers = User::query()
 ```
 
 To learn more about JSON path expressions, `json_contains`, and `json_length`, check out the [query builder's JSON columns section](queries.md#json-columns).
+
+<a name="custom-column-types"></a>
+### Custom column types
+
+For a column type that Laravel doesn't know, such as PostgreSQL's `ltree` or a type that a package provides, use a type that implements [`db::ColumnType`](database.md#custom-column-types). It also needs `Serialize`, like every other field of a model.
 
 <a name="values-over-several-columns"></a>
 ### Values over several columns

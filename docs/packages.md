@@ -18,6 +18,7 @@
 - [Assets](#assets)
     - [Building assets with Vite](#building-assets-with-vite)
 - [Migrations](#migrations)
+- [Column types](#column-types)
 - [Commands and scheduled tasks](#commands)
 - [Errors](#errors)
 - [Logging](#logging)
@@ -554,6 +555,54 @@ fn main() {
     println!("cargo::rerun-if-changed=database/migrations");
 }
 ```
+
+<a name="column-types"></a>
+## Column types
+
+A package can provide Rust types for database columns that Laravel doesn't know. Implement [`db::ColumnType`](database.md#custom-column-types) with `#[db::column_type]` for each type, and applications can use it in their models and migrations without registering anything:
+
+```rust
+use laravel::model::model;
+use laravel_rust_postgis::Point;
+
+#[model]
+pub struct Place {
+    pub id: i64,
+    pub name: String,
+    pub position: Option<Point>,
+}
+```
+
+To give a column options that the Rust type doesn't know, such as a dimension or a coordinate system, add a method to `Blueprint` with a trait and build the column with `raw_column`. Wrap a type that you build at runtime in `AssertSqlSafe`, and only put validated values in it:
+
+```rust
+use laravel::db::AssertSqlSafe;
+use laravel::db::schema::{Blueprint, ColumnDefinition};
+
+pub trait PostgisBlueprint {
+    fn point(&mut self, name: &str, srid: u32) -> &mut ColumnDefinition;
+}
+
+impl PostgisBlueprint for Blueprint {
+    fn point(&mut self, name: &str, srid: u32) -> &mut ColumnDefinition {
+        self.raw_column(name, AssertSqlSafe(format!("geometry(Point, {srid})")))
+    }
+}
+```
+
+To provide SQL functions for the type, take `impl IntoExpr` arguments and pass them to [`db::raw!`](queries.md#raw-expressions). The function then accepts values, model columns, and subqueries:
+
+```rust
+use laravel::db::{self, IntoExpr, Raw};
+
+pub fn distance(left: impl IntoExpr, right: impl IntoExpr) -> Raw {
+    let (left, right) = (left.into_expr(), right.into_expr());
+
+    db::raw!("st_distance({left}, {right})")
+}
+```
+
+For a complete example, see [laravel-rust-postgis](https://github.com/mathijsmeulendijks/laravel-rust-postgis), which provides PostGIS geometry types.
 
 <a name="commands"></a>
 ## Commands and scheduled tasks

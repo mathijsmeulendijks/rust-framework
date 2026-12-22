@@ -16,6 +16,7 @@
     - [Returning inserted IDs and rows](#typed-and-bulk-returning-writes)
     - [JSON columns](#json-collections-and-identifiers)
     - [Enums, UUIDs, and IP addresses](#enums-and-ip-addresses)
+    - [Custom column types](#custom-column-types)
     - [Dates and timestamps](#dates-and-timestamps)
     - [Decimals](#decimals)
     - [Streaming results](#scalars-streaming-and-multiple-results)
@@ -611,6 +612,75 @@ db::query!(
 .insert()
 .await?;
 ```
+
+<a name="custom-column-types"></a>
+### Custom column types
+
+Databases have column types that Laravel doesn't know, such as PostgreSQL's `ltree`, `inet`, and ranges. To use one, implement `db::ColumnType` for a Rust type and put `#[db::column_type]` on the implementation. For example, this type stores a category's path, such as `books.fiction.crime`, in an `ltree` column:
+
+```rust
+// src/models/category.rs
+use std::borrow::Cow;
+
+use laravel::db::{self, ColumnType, Driver, EncodedColumn, RawColumn};
+use laravel::model::model;
+use serde::Serialize;
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct CategoryPath(pub String);
+
+#[db::column_type]
+impl ColumnType for CategoryPath {
+    fn sql_type(driver: Driver) -> laravel::Result<Cow<'static, str>> {
+        match driver {
+            Driver::Postgres => Ok("ltree".into()),
+            _ => Err(laravel::Error::msg(format!("`ltree` columns don't run on {driver}"))),
+        }
+    }
+
+    fn encode(&self, _: Driver) -> laravel::Result<EncodedColumn> {
+        Ok(EncodedColumn::Text(self.0.clone()))
+    }
+
+    fn decode(column: RawColumn<'_>) -> laravel::Result<Self> {
+        // PostgreSQL sends an `ltree` as a version byte followed by its text.
+        let text = column.bytes().get(1..).unwrap_or_default();
+
+        Ok(Self(std::str::from_utf8(text)?.to_owned()))
+    }
+}
+
+#[model]
+pub struct Category {
+    pub id: i64,
+    pub path: CategoryPath,
+}
+```
+
+Add the column in a migration with `custom`, which names the type for the database the migration runs on:
+
+```rust
+table.custom::<CategoryPath>("path");
+```
+
+The type now binds and decodes like a built-in one in `db::query!`, the query builder, `db::FromRow` structs, and models. Wrap it in `Option` for a nullable column:
+
+```rust
+let path = CategoryPath("books.fiction".into());
+
+let categories = Category::query()
+    .filter(db::raw!("path <@ {path}"))
+    .get()
+    .await?;
+```
+
+- `encode` returns the text that the database reads as this type, or its binary form as `EncodedColumn::Binary`. A query whose value fails to encode returns that error without running.
+- `decode` receives the column's undecoded bytes. PostgreSQL always sends a type's binary form, which its `send` function writes. `column.type_name()` returns the column's type, so you can reject a type you don't expect.
+- `sql_type`, `encode`, and `bind_sql` receive the driver, and `column.driver()` returns it in `decode`, so one Rust type can work on several databases. A column read from MariaDB reports `Driver::MySql`. When a database needs a function to convert the value, override `bind_sql`. For example, MySQL reads a geometry from text with `st_geomfromtext(?)`.
+
+On PostgreSQL, Laravel casts each value to its type, as in `$1::ltree`, so an overloaded function knows which version you mean. Queries that you build with `connection.query(..).bind(..)` contain your own placeholders, so write the cast, or the function that `bind_sql` calls, yourself.
+
+Migrations can't write a custom value as a literal, so give a column default as SQL, such as `.default(db::raw!("'books'::ltree"))`. `cursor_paginate` can't order by a custom column.
 
 <a name="dates-and-timestamps"></a>
 ### Dates and timestamps

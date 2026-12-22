@@ -406,18 +406,14 @@ impl<'c> Query<'c> {
     }
 
     #[doc(hidden)]
-    pub fn __bind_template<'a, T: Into<Value<'a>>>(self, sql: &mut String, value: T) -> Self {
-        use std::fmt::Write as _;
-
-        if let QueryState::Ready(ready) = &self.0 {
-            match ready.source.entry().driver {
-                Driver::Postgres => {
-                    write!(sql, "${}", ready.bindings.len() + 1).expect("writing to a String cannot fail");
-                }
-                Driver::MySql | Driver::MariaDb | Driver::Sqlite => sql.push('?'),
-            }
+    pub fn __bind_template<'a, T: Into<Value<'a>>>(mut self, sql: &mut String, value: T) -> Self {
+        let value = value.into();
+        if let QueryState::Ready(ready) = &mut self.0
+            && let Err(error) = value.push_parameter(sql, ready.source.entry().driver, ready.bindings.len() + 1)
+        {
+            ready.params = Err(format!("{error:#}"));
         }
-        self.bind(value)
+        self.push_value(value, std::any::type_name::<T>(), None)
     }
 
     #[doc(hidden)]
@@ -1005,8 +1001,15 @@ fn start(ready: &mut ReadyQuery<'_>, read: bool) -> Result<(QueryInfo, Arc<Entry
     ready.source.resolve(&info.sql).map_err(|error| info.locate(error))?;
     info.joined_transaction = ready.source.joined();
     entry.before_query(&info)?;
-    let params = std::mem::replace(&mut ready.params, Ok(Vec::new()))
+    let mut params = std::mem::replace(&mut ready.params, Ok(Vec::new()))
         .map_err(|error| info.error(DatabaseError::Encode(error)))?;
+    for value in &mut params {
+        if let Value::Custom(value) = value {
+            value
+                .encode(entry.driver)
+                .map_err(|error| info.error(DatabaseError::Encode(format!("{error:#}"))))?;
+        }
+    }
     validate_params(entry.driver, &params).map_err(|error| info.error(error))?;
 
     Ok((info, entry, params))

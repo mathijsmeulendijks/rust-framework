@@ -17,7 +17,7 @@ use mysql_async::{
 use uuid::Uuid;
 
 use crate::config::database::{MySqlOptions, SslMode};
-use crate::db::Value;
+use crate::db::{EncodedColumn, Value};
 use crate::numeric::Decimal;
 
 use super::error::{DatabaseError, ServerError, classify_mysql};
@@ -511,6 +511,11 @@ fn encode_params(params: &[Value<'static>], time_precision: u8) -> Result<Vec<My
                 }
                 MyValue::Bytes(hex)
             }
+            Value::Custom(value) => match value.encoded() {
+                Some(EncodedColumn::Text(text)) => MyValue::Bytes(text.clone().into_bytes()),
+                Some(EncodedColumn::Binary(bytes)) => MyValue::Bytes(bytes.clone()),
+                None => return Err(DatabaseError::Encode("a custom column type wasn't encoded".into())),
+            },
             _ => unreachable!("null values handled above"),
         };
         out.push(encoded);
@@ -680,6 +685,15 @@ impl MySqlRow {
         }
     }
 
+    /// The column's type name and its undecoded bytes, for a type that MySQL sends as bytes.
+    pub(crate) fn raw_column(&self, index: usize) -> crate::Result<(&str, &[u8])> {
+        let col = self.col_type(index);
+        match self.cell(index)? {
+            MyValue::Bytes(bytes) => Ok((raw_type_name(col), bytes)),
+            _ => Err(mysql_type_mismatch("RawColumn", col)),
+        }
+    }
+
     pub(crate) fn decode_bytes(&self, index: usize) -> crate::Result<Vec<u8>> {
         let col = self.col_type(index);
         match self.cell(index)? {
@@ -804,6 +818,22 @@ impl MySqlRow {
             ColumnType::MYSQL_TYPE_TIME | ColumnType::MYSQL_TYPE_TIME2 => self.decode_time(index)?.into(),
             _ => self.decode_string(index)?.into(),
         })
+    }
+}
+
+/// The SQL name of a type that MySQL sends as bytes. It reports every blob and text type as one of a few.
+const fn raw_type_name(kind: ColumnType) -> &'static str {
+    match kind {
+        ColumnType::MYSQL_TYPE_GEOMETRY => "geometry",
+        ColumnType::MYSQL_TYPE_JSON => "json",
+        ColumnType::MYSQL_TYPE_ENUM => "enum",
+        ColumnType::MYSQL_TYPE_SET => "set",
+        ColumnType::MYSQL_TYPE_BIT => "bit",
+        ColumnType::MYSQL_TYPE_DECIMAL | ColumnType::MYSQL_TYPE_NEWDECIMAL => "decimal",
+        ColumnType::MYSQL_TYPE_STRING => "char",
+        ColumnType::MYSQL_TYPE_VARCHAR | ColumnType::MYSQL_TYPE_VAR_STRING => "varchar",
+        ColumnType::MYSQL_TYPE_VECTOR => "vector",
+        _ => "blob",
     }
 }
 

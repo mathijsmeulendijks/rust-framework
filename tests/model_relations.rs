@@ -276,6 +276,29 @@ fn names<'a>(users: impl IntoIterator<Item = &'a User>) -> Vec<&'a str> {
 }
 
 #[tokio::test]
+async fn raw_sql_keeps_its_columns_on_the_related_side_of_a_self_relation() -> laravel::Result<()> {
+    app()
+        .scope(async || {
+            seed().await?;
+            let name = Category::name;
+            let is_child = db::raw!("lower({name}) = 'child'");
+
+            let parents = Category::query().has_where(Category::children, is_child);
+            assert_eq!(parents.pluck(Category::name).await?, ["Root"]);
+
+            // Over a limit, the aggregate reads the columns from a derived table...
+            let last = Category::query()
+                .limit(3)
+                .max::<String>(db::raw!("lower({name})"))
+                .await?;
+            assert_eq!(last.as_deref(), Some("root"));
+
+            Ok(())
+        })
+        .await
+}
+
+#[tokio::test]
 async fn eager_loading_fills_each_parents_relations() -> laravel::Result<()> {
     app()
         .scope(async || {

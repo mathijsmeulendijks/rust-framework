@@ -13,7 +13,7 @@ use crate::Result;
 use crate::numeric::Decimal;
 
 use super::driver::{DatabaseError, DriverRow};
-use super::{Json, Value};
+use super::{Driver, Json, RawColumn, Value};
 
 /// A type that a database row maps into, for `select_as`, `cursor_as`, and the query builder's `get`.
 ///
@@ -169,6 +169,32 @@ impl Row {
                 source: cause.into(),
             }
             .into()
+        })
+    }
+
+    /// Read a column's undecoded value by name or zero-based position, such as in a [`Decode`]
+    /// implementation for a type that Laravel doesn't know.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the column is missing or NULL, or when the database sent it as a number
+    /// or a date rather than as bytes, which only MySQL, MariaDB, and SQLite do.
+    pub fn raw<'a>(&self, index: impl Into<ColumnIndex<'a>>) -> Result<RawColumn<'_>> {
+        let index = self.resolve_index(&index.into())?;
+        let driver = match &self.0 {
+            #[cfg(feature = "database-postgres")]
+            DriverRow::Postgres(_) => Driver::Postgres,
+            #[cfg(feature = "database-mysql")]
+            DriverRow::MySql(_) => Driver::MySql,
+            #[cfg(feature = "database-sqlite")]
+            DriverRow::Sqlite(_) => Driver::Sqlite,
+        };
+        let (type_name, bytes) = dispatch_row!(self.0, row => row.raw_column(index))?;
+
+        Ok(RawColumn {
+            driver,
+            type_name,
+            bytes,
         })
     }
 

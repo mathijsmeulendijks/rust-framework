@@ -447,7 +447,7 @@ fn is_null(value: &db::Value<'_>) -> bool {
             | db::Value::Uuid(None)
             | db::Value::Ulid(None)
             | db::Value::Vector(None)
-    )
+    ) || matches!(value, db::Value::Custom(value) if value.is_null())
 }
 
 fn id_text(id: &Value) -> crate::Result<String> {

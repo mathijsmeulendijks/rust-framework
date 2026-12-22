@@ -750,6 +750,22 @@ let views = 1000;
 let popular = db::table("posts").filter(db::raw!("views > {views}") & col("draft").eq(false));
 ```
 
+Braces also accept columns, expressions, and other queries, which Laravel writes into the SQL instead of binding. This lets you write a function for an operator or SQL function that Laravel doesn't model, and use it with any of them:
+
+```rust
+use laravel::db::{self, IntoExpr, Raw, col};
+
+fn greatest(left: impl IntoExpr, right: impl IntoExpr) -> Raw {
+    let (left, right) = (left.into_expr(), right.into_expr());
+
+    db::raw!("greatest({left}, {right})")
+}
+
+let average = db::table("bids").select([col("amount").avg()]);
+
+db::table("lots").select([greatest(col("reserve"), average).alias("floor")]);
+```
+
 When you need to construct raw SQL dynamically at runtime, wrap the string in `AssertSqlSafe` after verifying that it contains no untrusted user input. Laravel embeds the string verbatim without parameter bindings:
 
 ```rust
