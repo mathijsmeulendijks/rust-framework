@@ -386,6 +386,42 @@ mod network {
             .await
     }
 
+    /// A type that PostgreSQL reads only from text.
+    #[derive(Clone, Debug, PartialEq)]
+    pub struct Grant(&'static str);
+
+    #[db::column_type]
+    impl ColumnType for Grant {
+        fn sql_type(_: Driver) -> laravel::Result<Cow<'static, str>> {
+            Ok("aclitem".into())
+        }
+
+        fn encode(&self, _: Driver) -> laravel::Result<EncodedColumn> {
+            Ok(EncodedColumn::Text(self.0.to_owned()))
+        }
+
+        fn decode(_: RawColumn<'_>) -> laravel::Result<Self> {
+            Err(laravel::Error::msg("PostgreSQL can't send an `aclitem`"))
+        }
+    }
+
+    #[tokio::test]
+    #[ignore = "requires LARAVEL_TEST_POSTGRES_URL pointing to a disposable database"]
+    async fn a_type_without_a_binary_form_binds_values_and_nulls() -> laravel::Result<()> {
+        let connection = ConnectionConfig::new(std::env::var("LARAVEL_TEST_POSTGRES_URL")?);
+        app(connection)
+            .scope(async || {
+                let (grant, none) = (Grant("=r/postgres"), None::<Grant>);
+                let bound: Option<(String, bool)> = db::query!("select {grant}::text, {none} is null")
+                    .select_one_as()
+                    .await?;
+                assert_eq!(bound, Some(("=r/postgres".to_owned(), true)));
+
+                Ok(())
+            })
+            .await
+    }
+
     #[tokio::test]
     async fn a_type_without_a_column_on_the_database_says_so() -> laravel::Result<()> {
         app(ConnectionConfig::new("sqlite::memory:"))

@@ -675,7 +675,7 @@ let categories = Category::query()
 ```
 
 - `encode` returns the text that the database reads as this type, or its binary form as `EncodedColumn::Binary`. A query whose value fails to encode returns that error without running.
-- `decode` receives the column's undecoded bytes. PostgreSQL always sends a type's binary form, which its `send` function writes. `column.type_name()` returns the column's type, so you can reject a type you don't expect.
+- `decode` receives the column's undecoded bytes. PostgreSQL always sends a type's binary form, which its `send` function writes. It can't send the few types without one, so cast those to another type in the query. `column.type_name()` returns the column's type, so you can reject a type you don't expect.
 - `sql_type`, `encode`, and `bind_sql` receive the driver, and `column.driver()` returns it in `decode`, so one Rust type can work on several databases. A column read from MariaDB reports `Driver::MySql`. When a database needs a function to convert the value, override `bind_sql`. For example, MySQL reads a geometry from text with `st_geomfromtext(?)`.
 
 On PostgreSQL, Laravel casts each value to its type, as in `$1::ltree`, so an overloaded function knows which version you mean. Queries that you build with `connection.query(..).bind(..)` contain your own placeholders, so write the cast, or the function that `bind_sql` calls, yourself.

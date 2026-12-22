@@ -5,7 +5,9 @@ use futures_util::TryStreamExt;
 use laravel::Application;
 use laravel::config::Env;
 use laravel::config::database::{ConnectionConfig, Database};
-use laravel::db::{self, AssertSqlSafe, Builder, Connection, DatabaseManager, Direction, Driver, Value, col, values};
+use laravel::db::{
+    self, AssertSqlSafe, Builder, Connection, DatabaseManager, Direction, Driver, IntoExpr, Value, col, values,
+};
 use laravel::numeric::Decimal;
 use serde_json::json;
 
@@ -495,6 +497,27 @@ fn raw_fragments_take_columns_expressions_and_queries() {
         &postgres().table("posts").filter(db::raw!("{views}::int > 5")),
         r#"select * from "posts" where ("meta"->>'views')::int > 5"#,
         &[],
+    );
+}
+
+#[test]
+fn raw_fragments_capture_from_a_literal_that_a_macro_passes_on() {
+    macro_rules! function {
+        ($name:ident($argument:ident) = $sql:literal) => {
+            fn $name($argument: impl IntoExpr) -> db::Raw {
+                let $argument = $argument.into_expr();
+                db::raw!($sql)
+            }
+        };
+    }
+    function!(absolute(number) = "abs({number})");
+
+    assert_sql(
+        &sqlite()
+            .table("orders")
+            .filter(absolute(col("total")).into_expr().gt(5_i64)),
+        "select * from `orders` where abs(`total`) > ?",
+        &[value(5_i64)],
     );
 }
 

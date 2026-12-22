@@ -689,8 +689,9 @@ impl ToSql for PgParam<'_> {
                 }
             }
             Value::Custom(value) => match value.encoded() {
-                Some(EncodedColumn::Text(_)) => Format::Text,
-                Some(EncodedColumn::Binary(_)) | None => Format::Binary,
+                Some(EncodedColumn::Binary(_)) => Format::Binary,
+                // PostgreSQL refuses even a binary NULL of a type that has no `receive` function...
+                Some(EncodedColumn::Text(_)) | None => Format::Text,
             },
             _ => Format::Binary,
         }
